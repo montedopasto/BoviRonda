@@ -189,7 +189,7 @@
   function refreshCalendarDay() {
     const today=roundCalendarDay(new Date());
     const expired=(state.parks||[]).some(p=>p.dailyRoundRequired!==null &&
-      p.occupancyCheckedAt && Date.now()-new Date(p.occupancyCheckedAt).getTime()>=3*3600000);
+      p.occupancyCheckedAt && Date.now()-new Date(p.occupancyCheckedAt).getTime()>=36*3600000);
     if ((today===displayedCalendarDay && !expired) || document.getElementById("modalRoot")) return;
     displayedCalendarDay=today;
     state.parks=(state.parks||[]).map(p=>parkWithCalendarDays(p));
@@ -1201,7 +1201,7 @@
 
   function currentParkOccupancy(park,now=new Date()) {
     const age=new Date(now).getTime()-new Date(park.occupancyCheckedAt).getTime();
-    if(!park.occupancyCheckedAt || !Number.isFinite(age) || age< -60000 || age>=3*3600000)
+    if(!park.occupancyCheckedAt || !Number.isFinite(age) || age< -60000 || age>=36*3600000)
       return {...park,animalCount:null,occupancyState:"unknown",dailyRoundRequired:null,occupancyNote:"Ocupação por confirmar"};
     return park;
   }
