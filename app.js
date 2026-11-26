@@ -183,12 +183,14 @@
   }
   function parkWithCalendarDays(park, now=new Date()) {
     const lastDay=roundCalendarDay(park.lastRoundAt), today=roundCalendarDay(now);
-    return {...park, daysSinceRound:lastDay===null || today===null ? null : today-lastDay};
+    return {...currentParkOccupancy(park,now), daysSinceRound:lastDay===null || today===null ? null : today-lastDay};
   }
   let displayedCalendarDay=roundCalendarDay(new Date());
   function refreshCalendarDay() {
     const today=roundCalendarDay(new Date());
-    if (today===displayedCalendarDay || document.getElementById("modalRoot")) return;
+    const expired=(state.parks||[]).some(p=>p.dailyRoundRequired!==null &&
+      p.occupancyCheckedAt && Date.now()-new Date(p.occupancyCheckedAt).getTime()>=3*3600000);
+    if ((today===displayedCalendarDay && !expired) || document.getElementById("modalRoot")) return;
     displayedCalendarDay=today;
     state.parks=(state.parks||[]).map(p=>parkWithCalendarDays(p));
     if (state.profile && ["home","parks"].includes(state.page) && !document.getElementById("modalRoot")) renderPage();
@@ -1197,9 +1199,31 @@
     );
   }
 
+  function currentParkOccupancy(park,now=new Date()) {
+    const age=new Date(now).getTime()-new Date(park.occupancyCheckedAt).getTime();
+    if(!park.occupancyCheckedAt || !Number.isFinite(age) || age< -60000 || age>=3*3600000)
+      return {...park,animalCount:null,occupancyState:"unknown",dailyRoundRequired:null,occupancyNote:"Ocupação por confirmar"};
+    return park;
+  }
+  function occupancyLabel(park) {
+    const p=currentParkOccupancy(park);
+    return p.occupancyState==="occupied" ? p.animalCount+" "+(p.animalCount===1?"animal":"animais") :
+      p.occupancyState==="empty" ? "Parque sem animais" : p.occupancyNote||"Ocupação por confirmar";
+  }
+  function occupancyUpdatedLabel(park) {
+    const date=new Date(park.occupancyCheckedAt);
+    return park.occupancyCheckedAt && Number.isFinite(date.getTime()) ?
+      "e‑Exploração · "+date.toLocaleString("pt-PT",{timeZone:"Europe/Lisbon",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}) : "e‑Exploração · sem atualização confirmada";
+  }
+
   function renderHome(el) {
     const d = state.dashboard || {};
-    const parks = state.parks || [];
+    const allParks = (state.parks || []).map(p=>currentParkOccupancy(p));
+    const parks = allParks.filter(p=>p.dailyRoundRequired===true);
+    const emptyParks = allParks.filter(p=>p.occupancyState==="empty");
+    const unknownParks = allParks.filter(p=>p.dailyRoundRequired!==true && p.occupancyState!=="empty");
+    const sourceInfo = d.occupancyInfo || {};
+
     const incidents = (state.incidents || []).filter(i => i.status !== "resolvida");
 
     const todayParks = parks.filter(p => p.daysSinceRound === 0);
@@ -1217,16 +1241,16 @@
       const today = farmParks.filter(p => p.daysSinceRound === 0).length;
       const withoutToday = farmParks.length - today;
       const overdue = farmParks.filter(p => p.daysSinceRound === null || p.daysSinceRound >= (C.WARNING_DAYS || 3)).length;
-      return {...f, today, withoutToday, overdue};
+      return {...f, totalParks:farmParks.length, today, withoutToday, overdue};
     });
 
     el.innerHTML = `
       ${renderTopAlerts(criticalIncidents, vetIncidents, operationalIncidents, overdueParks)}
 
       <section class="card hero dashboard-hero">
-        <small>Estado das rondas de hoje</small>
-        <h2>${todayParks.length} de ${parks.length} parques já tiveram ronda</h2>
-        <p>Os restantes continuam visíveis abaixo. A cor mostra há quanto tempo foi feita a última ronda.</p>
+        <small>Ronda diária · parques com animais</small>
+        <h2>${parks.length ? `${todayParks.length} de ${parks.length} parques com animais já tiveram ronda` : unknownParks.length ? "Ocupação dos parques por confirmar" : "Sem parques com animais para ronda diária"}</h2>
+        <p>Só os parques com animais e ocupação confirmada entram na ronda diária. Os parques sem animais continuam disponíveis para consulta e registo manual.</p>
 
         <div class="dashboard-progress-wrap">
           <div class="dashboard-progress-label">
@@ -1275,7 +1299,7 @@
         ${farmCards.map(f => `
           <article class="card farm-card dashboard-farm-card">
             <div class="farm-head">
-              <div><h3>${escapeHtml(f.name)}</h3><p>${f.totalParks} parques</p></div>
+              <div><h3>${escapeHtml(f.name)}</h3><p>${f.totalParks} parques com animais</p></div>
               <span class="badge ${f.openIncidents ? 'badge-red':'badge-green'}">${f.openIncidents} alertas</span>
             </div>
 
@@ -1292,9 +1316,14 @@
           </article>`).join("")}
       </section>
 
+      ${unknownParks.length ? `<section class="alert-box" role="status">${unknownParks.length} parque(s) com ocupação por confirmar. Verifique a atualização do e‑Exploração; estes parques não foram classificados como vazios.</section>` : ""}
+      ${sourceInfo.unallocated || Object.keys(sourceInfo.unmapped||{}).length ? `<section class="alert-box" role="status">e‑Exploração: ${sourceInfo.unallocated||0} animal(is) sem parque atribuído e ${Object.values(sourceInfo.unmapped||{}).reduce((sum,n)=>sum+n,0)} animal(is) em grupos por associar. Não foram distribuídos pelos parques.</section>` : ""}
       <div id="dashboardParkSection">
         ${renderDashboardParkSections(todayParks, notTodayParks, overdueParks)}
       </div>
+
+      ${emptyParks.length ? renderDashboardParkGroup("Parques sem animais","Sem ronda diária sugerida. O histórico é mantido.",emptyParks,"empty") : ""}
+      ${unknownParks.length ? renderDashboardParkGroup("Ocupação por confirmar","Verificar a ligação ao e‑Exploração ou a associação do parque.",unknownParks,"unknown") : ""}
 
       ${incidents.length ? `
         <div class="section-title dashboard-section-title">
@@ -1467,11 +1496,16 @@
   }
 
   function dashboardParkCard(p, mode) {
+    p=currentParkOccupancy(p);
     let stateClass = "park-state-pending";
     let stateText = "Sem ronda hoje";
     let stateIcon = "○";
 
-    if (p.daysSinceRound === 0) {
+    if (p.occupancyState==="empty") {
+      stateText="Parque sem animais · sem ronda diária";
+    } else if (p.dailyRoundRequired!==true) {
+      stateText=p.occupancyNote||"Ocupação por confirmar";
+    } else if (p.daysSinceRound === 0) {
       stateClass = "park-state-done";
       stateText = "Ronda feita hoje";
       stateIcon = "✓";
@@ -1498,13 +1532,15 @@
         <div class="dashboard-park-card-top">
           <div>
             <strong>${escapeHtml(visibleParkName(p))}</strong>
-            <span>${escapeHtml(p.farmName)}</span>
+            <span>${escapeHtml(p.farmName)} · ${escapeHtml(occupancyLabel(p))}</span>
+            <small>${escapeHtml(occupancyUpdatedLabel(p))}</small>
+            ${p.occupancyDuplicate ? '<small>Nome de parque duplicado na BoviRonda</small>' : ""}
           </div>
           <div class="dashboard-park-status-icon">${stateIcon}</div>
         </div>
         <div class="dashboard-park-state">${stateText}</div>
         <div class="dashboard-park-last">${p.lastRoundUser ? `Última por ${escapeHtml(p.lastRoundUser)}` : "Sem histórico de rondas"}</div>
-        ${p.daysSinceRound === 0 ? `<div class="dashboard-last-state"><span>💧 ${p.water ? escapeHtml(statusDisplay(p.water)) : "—"}</span><span>🌾 ${p.feed ? escapeHtml(statusDisplay(p.feed)) : "—"}</span></div>` : ""}
+        ${p.dailyRoundRequired===true && p.daysSinceRound === 0 ? `<div class="dashboard-last-state"><span>💧 ${p.water ? escapeHtml(statusDisplay(p.water)) : "—"}</span><span>🌾 ${p.feed ? escapeHtml(statusDisplay(p.feed)) : "—"}</span></div>` : ""}
       </button>`;
   }
 
@@ -1530,10 +1566,10 @@
   function parkListItem(p) {
     return `<button class="list-item park-open" data-id="${escapeHtml(p.id)}" style="width:100%;text-align:left">
       <div class="list-main">
-        <strong>${escapeHtml(visibleParkName(p))}</strong>
-        <span>${escapeHtml(p.farmName)} · ${p.lastRoundUser ? "Última por "+escapeHtml(p.lastRoundUser) : "Ainda sem rondas"}</span>
+        <strong>${escapeHtml(visibleParkName(p))} · ${escapeHtml(occupancyLabel(p))}</strong>
+        <span>${escapeHtml(p.farmName)} · ${p.lastRoundUser ? "Última por "+escapeHtml(p.lastRoundUser) : "Ainda sem rondas"}</span><span>${escapeHtml(occupancyUpdatedLabel(p))}</span>
       </div>
-      ${daysBadge(p.daysSinceRound)}
+      ${p.dailyRoundRequired===true ? daysBadge(p.daysSinceRound) : `<span class="badge badge-grey">${p.occupancyState==="empty" ? "Sem ronda diária sugerida" : "Por confirmar"}</span>`}
     </button>`;
   }
 
@@ -1584,6 +1620,7 @@
       const incidents = data.incidents || [];
       showModal(`
         <div class="modal-head"><div><h2>${escapeHtml(visibleParkName(p))}</h2><div style="color:var(--muted);font-size:.82rem">${escapeHtml(p.farmName)}</div></div><button class="icon-btn modal-close">×</button></div>
+        <p><strong>${escapeHtml(occupancyLabel(p))}</strong> · ${escapeHtml(occupancyUpdatedLabel(p))}${p.occupancyState==="empty" ? " · Sem ronda diária sugerida" : ""}</p>
         <div class="kpis">
           <div class="card kpi"><div class="value">${p.daysSinceRound ?? "—"}</div><div class="label">Dias desde ronda</div></div>
           <div class="card kpi"><div class="value">${incidents.filter(x=>x.status!=="resolvida").length}</div><div class="label">Ocorrências abertas</div></div>
@@ -1691,7 +1728,7 @@
           .slice()
           .sort((a,b) => visibleParkName(a).localeCompare(visibleParkName(b), "pt", {numeric:true}));
         parkSelect.innerHTML = farmParks.length ? farmParks.map(p => `
-          <label class="round-park-option"><input type="checkbox" value="${escapeHtml(p.id)}"><span>${escapeHtml(visibleParkName(p))}</span></label>
+          <label class="round-park-option"><input type="checkbox" value="${escapeHtml(p.id)}"><span>${escapeHtml(visibleParkName(p))} · ${escapeHtml(occupancyLabel(p))}</span></label>
         `).join("") : (farmSelect.value ? "Não existem parques nesta exploração." : "Escolha primeiro a exploração…");
         allBtn.disabled = clearBtn.disabled = !farmParks.length;
         updateSelection();
@@ -2980,6 +3017,7 @@
   }
   init();
 })();
+
 
 
 
