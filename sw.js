@@ -1,5 +1,5 @@
-const CACHE = "bovironda-v1.9.16-limpezas";
-const CORE = ["./voice.js?v=1-20261110","./","./index.html","./styles.css?v=198-20261016","./app.js?v=1916-limpezas","./config.js?v=198-api14-20261016","./manifest.json?v=198-20261016"];
+const CACHE = "bovironda-v1.9.17-ocupacao";
+const CORE = ["./voice.js?v=1-20261110","./","./index.html","./styles.css?v=198-20261016","./app.js?v=1917-ocupacao","./config.js?v=198-api14-20261016","./manifest.json?v=198-20261016"];
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => {
   e.waitUntil(
@@ -24,4 +24,5 @@ self.addEventListener("fetch", event => {
       .catch(() => caches.match(event.request))
   );
 });
+
 
